@@ -1,0 +1,137 @@
+services:
+
+  # ── Ollama: LLM server with GPU ───────────────────────────────────────────
+  # Requires system Docker context (not Docker Desktop) — GPU device passthrough
+  # doesn't work in Docker Desktop's VM on Linux.
+  # Run: docker context use default && docker compose up -d
+  # CLI runs natively and talks to Ollama over localhost:11434.
+  # Models served: qwen2.5-coder:7b-instruct (primary), qwen2.5-coder:14b-instruct (teacher/tuner)
+  ollama:
+    image: ollama/ollama
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - ai-net
+    restart: unless-stopped
+
+  # ── PostgreSQL: persistent memory store ──────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - ai-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ── 3PO: C++/CUDA embedding service ──────────────────────────────────────
+  3po:
+    build: ./3po
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+    ports:
+      - "3300:3300"
+    volumes:
+      - embedder_models:/models
+    networks:
+      - ai-net
+    restart: unless-stopped
+
+  # ── Kenobi: embedding + vector search + conversation logs ─────────────────
+  kenobi:
+    build: ./kenobi
+    ports:
+      - "${RAG_PORT}:${RAG_PORT}"
+    volumes:
+      - ./kenobi:/app
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      EMBEDDER_HOST: 3po
+      EMBEDDER_PORT: ${EMBEDDER_PORT}
+      PORT: ${RAG_PORT}
+      OLLAMA_HOST: ${OLLAMA_HOST}
+      MODEL: ${RAG_MODEL:-qwen2.5-coder:7b-instruct}
+    networks:
+      - ai-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      3po:
+        condition: service_started
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+
+  # ── Yoda: task-specific API wrapper ──────────────────────────────────────
+  yoda:
+    build: ./yoda
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./yoda:/app
+    environment:
+      YODA_ENGINE_HOST: http://ollama:11434
+      YODA_ENGINE_API_KEY: ${YODA_ENGINE_API_KEY:-ollama}
+      YODA_MODEL: ${YODA_MODEL:-qwen2.5-coder:14b-instruct}
+      PORT: 3200
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      YODA_DB_USER: ${YODA_DB_USER:-yoda_reader}
+      YODA_DB_PASSWORD: ${YODA_DB_PASSWORD:-yoda_reader}
+      RAG_HOST: kenobi
+      RAG_PORT: ${RAG_PORT:-3100}
+    networks:
+      - ai-net
+    depends_on:
+      - ollama
+      - postgres
+      - kenobi
+    restart: unless-stopped
+
+  # ── Tuner: C++ dataset builder + training orchestrator ────────────────────
+  # Uses qwen2.5-coder:14b-instruct via Ollama as the teacher model.
+  tuner:
+    build: ./tuner
+    volumes:
+      - ${HOME}/projects:/projects:ro
+      - tuner_models:/models
+      - tuner_data:/data
+    networks:
+      - ai-net
+    restart: "no"
+
+volumes:
+  ollama_models:
+  postgres_data:
+  embedder_models:
+    external: true
+  tuner_models:
+  tuner_data:
+
+networks:
+  ai-net:
+    driver: bridge
