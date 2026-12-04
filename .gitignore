@@ -1,0 +1,34 @@
+# Claude Code context files
+CLAUDE.md
+
+# Environment files — never commit real values
+.env
+cli/.env
+yoda/.env
+kenobi/.env
+
+# Dependencies
+node_modules/
+cli/node_modules/
+yoda/node_modules/
+kenobi/node_modules/
+
+# Build output
+cli/dist/
+yoda/dist/
+kenobi/dist/
+
+# Compiled binaries and build artifacts
+3po/build/
+yoda/tmp/
+kenobi/tmp/
+tuner/tmp/
+*.o
+*.a
+*.so
+
+# Bun lockfiles (optional — remove this line if you want to commit them)
+bun.lockb
+cli/bun.lockb
+yoda/bun.lockb
+kenobi/bun.lockb

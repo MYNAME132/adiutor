@@ -1,0 +1,8 @@
+CLAUDE.md
+.env
+
+build/
+deps/
+*.o
+*.a
+*.so
