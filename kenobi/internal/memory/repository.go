@@ -19,7 +19,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 
 func (r *Repository) FindAll(ctx context.Context) ([]MemoryEntry, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, type, content, tags, created_at FROM memories ORDER BY created_at DESC`)
+		`SELECT id, type, content, tags, session_id, created_at FROM memories ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -39,12 +39,16 @@ func (r *Repository) FindAll(ctx context.Context) ([]MemoryEntry, error) {
 	return entries, nil
 }
 
-func (r *Repository) Insert(ctx context.Context, memType MemoryType, content string, tags []string, embedding string) (MemoryEntry, error) {
+func (r *Repository) Insert(ctx context.Context, memType MemoryType, content string, tags []string, sessionID string, embedding string) (MemoryEntry, error) {
+	var sid *string
+	if sessionID != "" {
+		sid = &sessionID
+	}
 	row := r.pool.QueryRow(ctx,
-		`INSERT INTO memories (type, content, tags, embedding)
-		 VALUES ($1, $2, $3, $4::vector)
-		 RETURNING id, type, content, tags, created_at`,
-		memType, content, tags, embedding)
+		`INSERT INTO memories (type, content, tags, session_id, embedding)
+		 VALUES ($1, $2, $3, $4, $5::vector)
+		 RETURNING id, type, content, tags, session_id, created_at`,
+		memType, content, tags, sid, embedding)
 	return scanEntry(row)
 }
 
@@ -61,7 +65,7 @@ type scannable interface {
 func scanEntry(row scannable) (MemoryEntry, error) {
 	var entry MemoryEntry
 	var createdAt time.Time
-	if err := row.Scan(&entry.ID, &entry.Type, &entry.Content, &entry.Tags, &createdAt); err != nil {
+	if err := row.Scan(&entry.ID, &entry.Type, &entry.Content, &entry.Tags, &entry.SessionID, &createdAt); err != nil {
 		return MemoryEntry{}, err
 	}
 	if entry.Tags == nil {

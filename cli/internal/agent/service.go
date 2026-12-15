@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"ai-cli/internal/rag"
@@ -46,6 +47,43 @@ func (s *Service) AddToHistory(msg rag.Message) {
 	s.history = append(s.history, msg)
 }
 
+// toolResultRecord holds the result of a completed tool call during streaming.
+type toolResultRecord struct {
+	toolCallID string
+	name       string
+	content    string
+}
+
+// agentRound captures one LLM→tool_calls→results cycle within the agentic loop.
+// A round is "complete" when len(calls) == len(results), meaning every tool call
+// that was dispatched received a result before the next LLM turn began.
+type agentRound struct {
+	text    string
+	calls   []rag.ToolCall
+	results []toolResultRecord
+}
+
+// appendRoundsToHistory converts completed agentRounds into proper alternating
+// assistant / tool messages and appends them to the given history slice.
+func appendRoundsToHistory(history []rag.Message, rounds []agentRound) []rag.Message {
+	for _, r := range rounds {
+		history = append(history, rag.Message{
+			Role:      rag.RoleAssistant,
+			Content:   r.text,
+			ToolCalls: r.calls,
+		})
+		for _, res := range r.results {
+			history = append(history, rag.Message{
+				Role:       rag.RoleTool,
+				Content:    res.content,
+				ToolCallID: res.toolCallID,
+				Name:       res.name,
+			})
+		}
+	}
+	return history
+}
+
 func (s *Service) Run(
 	ctx context.Context,
 	userInput string,
@@ -56,17 +94,43 @@ func (s *Service) Run(
 	turnIndex := s.turnIndex
 	s.turnIndex++
 
-	s.history = append(s.history, rag.Message{Role: rag.RoleUser, Content: userInput})
+	if len(s.history) > 0 && s.history[len(s.history)-1].Role == rag.RoleUser {
+		s.history[len(s.history)-1].Content += "\n\n" + userInput
+	} else {
+		s.history = append(s.history, rag.Message{Role: rag.RoleUser, Content: userInput})
+	}
 
 	toolDefs, err := buildToolDefs(s.toolRegistry.ListAll())
 	if err != nil {
 		return err
 	}
 
-	var fullResponse string
+	var (
+		fullResponse string
+		rounds       []agentRound
+		current      agentRound
+	)
+
 	captureChunk := func(text string) {
+		// When a new chunk arrives after a complete tool round, commit that round
+		// and start tracking the next one.
+		if len(current.calls) > 0 && len(current.results) == len(current.calls) {
+			rounds = append(rounds, current)
+			current = agentRound{}
+		}
 		fullResponse += text
+		current.text += text
 		onChunk(text)
+	}
+
+	captureToolCall := func(id, name string, args map[string]any) {
+		current.calls = append(current.calls, rag.ToolCall{ID: id, Name: name, Arguments: args})
+		onToolCall(id, name, args)
+	}
+
+	captureToolResult := func(id, name, content string) {
+		current.results = append(current.results, toolResultRecord{toolCallID: id, name: name, content: content})
+		onToolResult(id, name, content)
 	}
 
 	executeTool := func(ctx context.Context, name string, args map[string]any) (string, error) {
@@ -82,23 +146,63 @@ func (s *Service) Run(
 		"sessionId": s.sessionID,
 		"messages":  s.history,
 		"tools":     toolDefs,
-	}, captureChunk, onToolCall, onToolResult, executeTool)
+	}, captureChunk, captureToolCall, captureToolResult, executeTool)
+
 	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.history = s.history[:len(s.history)-1]
+			return err
+		}
+		// On ESC: commit current round if all dispatched calls have results, then
+		// append tool call history so the next instruction has full context.
+		if len(current.calls) > 0 && len(current.results) == len(current.calls) {
+			rounds = append(rounds, current)
+		}
+		s.history = appendRoundsToHistory(s.history, rounds)
 		return err
 	}
 
-	s.history = append(s.history, rag.Message{Role: rag.RoleAssistant, Content: fullResponse})
+	// If the LLM gave an empty final response, captureChunk never fired to commit
+	// the last tool-call round. Commit it now before building history/log.
+	if len(current.calls) > 0 && len(current.results) == len(current.calls) {
+		rounds = append(rounds, current)
+		current = agentRound{}
+	}
+
+	// On success: append intermediate tool-call rounds, then the final assistant
+	// text (current.text = last round's response which had no tool calls).
+	s.history = appendRoundsToHistory(s.history, rounds)
+	s.history = append(s.history, rag.Message{Role: rag.RoleAssistant, Content: current.text})
+
+	var tcLogs []toolCallLog
+	for _, r := range rounds {
+		resultByID := make(map[string]string, len(r.results))
+		for _, res := range r.results {
+			resultByID[res.toolCallID] = res.content
+		}
+		for _, tc := range r.calls {
+			tcLogs = append(tcLogs, toolCallLog{
+				Name:      tc.Name,
+				Arguments: tc.Arguments,
+				Result:    resultByID[tc.ID],
+			})
+		}
+	}
+	toolCallsJSON, _ := json.Marshal(tcLogs)
+	if len(tcLogs) == 0 {
+		toolCallsJSON = []byte("[]")
+	}
 
 	go func() {
 		_, _ = rag.Call[any](s.host, s.port, map[string]any{
 			"op":           "extract",
+			"sessionId":    s.sessionID,
 			"userMsg":      userInput,
 			"assistantMsg": fullResponse,
 		})
 	}()
 
 	go func() {
-		toolCallsJSON, _ := json.Marshal([]any{})
 		_, _ = rag.Call[any](s.host, s.port, map[string]any{
 			"op": "log",
 			"entry": map[string]any{

@@ -22,12 +22,12 @@ func (s *Service) FindAll(ctx context.Context) ([]MemoryEntry, error) {
 	return s.repo.FindAll(ctx)
 }
 
-func (s *Service) Insert(ctx context.Context, memType MemoryType, content string, tags []string) (MemoryEntry, error) {
+func (s *Service) Insert(ctx context.Context, memType MemoryType, content string, tags []string, sessionID string) (MemoryEntry, error) {
 	vec, err := s.embedder.Embed(content, "search_document: ")
 	if err != nil {
 		return MemoryEntry{}, err
 	}
-	return s.repo.Insert(ctx, memType, content, tags, embedder.VectorLiteral(vec))
+	return s.repo.Insert(ctx, memType, content, tags, sessionID, embedder.VectorLiteral(vec))
 }
 
 func (s *Service) Remove(ctx context.Context, id string) error {

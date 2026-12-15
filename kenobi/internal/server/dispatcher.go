@@ -159,7 +159,7 @@ func (d *Dispatcher) save(ctx context.Context, req request) interface{} {
 		entry.Tags = []string{}
 	}
 
-	result, err := d.memory.Insert(ctx, entry.Type, entry.Content, entry.Tags)
+	result, err := d.memory.Insert(ctx, entry.Type, entry.Content, entry.Tags, req.SessionID)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -275,7 +275,7 @@ func (d *Dispatcher) extract(ctx context.Context, req request) interface{} {
 		return fail("no LLM provider configured (set OLLAMA_HOST and MODEL)")
 	}
 	go func() {
-		if err := memory.Extract(context.Background(), d.provider, req.UserMsg, req.AssistantMsg, d.memory); err != nil {
+		if err := memory.Extract(context.Background(), d.provider, req.UserMsg, req.AssistantMsg, d.memory, req.SessionID); err != nil {
 			fmt.Fprintf(os.Stderr, "[memory] extract failed: %v\n", err)
 		}
 	}()

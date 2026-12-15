@@ -11,6 +11,7 @@ services:
     runtime: nvidia
     environment:
       NVIDIA_VISIBLE_DEVICES: all
+      OLLAMA_KEEP_ALIVE: -1 #no timeout after 5min no context provided
     dns:
       - 8.8.8.8
       - 1.1.1.1

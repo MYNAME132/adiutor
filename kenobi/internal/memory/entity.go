@@ -17,5 +17,6 @@ type MemoryEntry struct {
 	Type      MemoryType `json:"type"`
 	Content   string     `json:"content"`
 	Tags      []string   `json:"tags"`
+	SessionID *string    `json:"sessionId,omitempty"`
 	CreatedAt string     `json:"createdAt"`
 }

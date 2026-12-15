@@ -45,6 +45,10 @@ func PrintError(msg string) {
 	fmt.Println(color.RedString("\nError: %s", msg))
 }
 
+func PrintInterrupted() {
+	fmt.Fprintln(os.Stdout, color.YellowString("\nInterrupted."))
+}
+
 func PrintToolCall(id, name string, args map[string]any) {
 	argStr := extractArgDisplay(args)
 	fmt.Fprintf(os.Stdout, "\n%s\n", styleToolCall.Sprintf("▸ [%s] %s", name, argStr))

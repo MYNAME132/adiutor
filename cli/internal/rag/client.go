@@ -19,10 +19,11 @@ const (
 )
 
 type Message struct {
-	Role       Role   `json:"role"`
-	Content    string `json:"content"`
-	ToolCallID string `json:"toolCallId,omitempty"`
-	Name       string `json:"name,omitempty"`
+	Role       Role       `json:"role"`
+	Content    string     `json:"content"`
+	ToolCallID string     `json:"toolCallId,omitempty"`
+	Name       string     `json:"name,omitempty"`
+	ToolCalls  []ToolCall `json:"toolCalls,omitempty"`
 }
 
 type ToolCall struct {
@@ -162,6 +163,16 @@ func StreamAgent(
 	}
 	defer conn.Close()
 
+	connClosed := make(chan struct{})
+	defer close(connClosed)
+	go func() {
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-connClosed:
+		}
+	}()
+
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -193,6 +204,9 @@ func StreamAgent(
 		case "tool_call":
 			onToolCall(event.ID, event.Name, event.Arguments)
 			result, execErr := executeTool(ctx, event.Name, event.Arguments)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if execErr != nil {
 				result = fmt.Sprintf("error: %v", execErr)
 			}
@@ -210,6 +224,9 @@ func StreamAgent(
 		}
 	}
 
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err := scanner.Err(); err != nil {
 		return err
 	}

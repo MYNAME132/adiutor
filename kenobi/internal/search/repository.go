@@ -19,7 +19,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 
 func (r *Repository) SemanticSearch(ctx context.Context, vecLiteral string, topK int, threshold float64) ([]SearchResult, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, type, content, tags, created_at, 1 - (embedding <=> $1::vector) AS score
+		`SELECT id, type, content, tags, session_id, created_at, 1 - (embedding <=> $1::vector) AS score
 		 FROM memories
 		 WHERE embedding IS NOT NULL AND 1 - (embedding <=> $1::vector) >= $2
 		 ORDER BY score DESC
@@ -34,7 +34,7 @@ func (r *Repository) SemanticSearch(ctx context.Context, vecLiteral string, topK
 	for rows.Next() {
 		var sr SearchResult
 		var createdAt time.Time
-		if scanErr := rows.Scan(&sr.ID, &sr.Type, &sr.Content, &sr.Tags, &createdAt, &sr.Score); scanErr != nil {
+		if scanErr := rows.Scan(&sr.ID, &sr.Type, &sr.Content, &sr.Tags, &sr.SessionID, &createdAt, &sr.Score); scanErr != nil {
 			return nil, scanErr
 		}
 		if sr.Tags == nil {
