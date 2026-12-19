@@ -11,7 +11,7 @@ services:
     runtime: nvidia
     environment:
       NVIDIA_VISIBLE_DEVICES: all
-      OLLAMA_KEEP_ALIVE: -1 #no timeout after 5min no context provided
+      OLLAMA_KEEP_ALIVE: "24h" #keep ollama alive for 24h
     dns:
       - 8.8.8.8
       - 1.1.1.1
@@ -75,6 +75,7 @@ services:
       PORT: ${RAG_PORT}
       OLLAMA_HOST: ${OLLAMA_HOST}
       MODEL: ${RAG_MODEL:-qwen2.5-coder:7b-instruct}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
     networks:
       - ai-net
     depends_on:

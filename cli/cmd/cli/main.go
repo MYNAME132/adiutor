@@ -41,7 +41,7 @@ func main() {
 
 	toolRegistry := tools.NewRegistry()
 	toolRegistry.Register(tools.NewBashTool())
-	toolRegistry.Register(tools.NewReadFileTool(cfg.TrustedFolders))
+	toolRegistry.Register(tools.NewReadFileTool(cfg.TrustedFolders, cfg.ToolResultMaxChars))
 	toolRegistry.Register(tools.NewWriteFileTool(cfg.TrustedFolders))
 	toolRegistry.Register(tools.NewListDirTool(cfg.TrustedFolders))
 

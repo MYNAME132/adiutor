@@ -16,4 +16,5 @@ type AppConfig struct {
 	ReasoningHost      string            `json:"reasoningHost,omitempty"`
 	McpServers         []McpServerConfig `json:"mcpServers"`
 	TrustedFolders     []string          `json:"trustedFolders,omitempty"`
+	ToolResultMaxChars int               `json:"toolResultMaxChars,omitempty"`
 }

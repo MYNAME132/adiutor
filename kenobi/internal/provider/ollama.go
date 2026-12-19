@@ -14,17 +14,22 @@ import (
 type OllamaProvider struct {
 	host   string
 	model  string
+	numCtx int
 	client *ollamaapi.Client
 }
 
-func NewOllamaProvider(host, model string) (*OllamaProvider, error) {
+func NewOllamaProvider(host, model string, numCtx int) (*OllamaProvider, error) {
 	u, err := url.Parse(host)
 	if err != nil {
 		return nil, fmt.Errorf("invalid ollama host %q: %w", host, err)
 	}
+	if numCtx <= 0 {
+		numCtx = 8192
+	}
 	return &OllamaProvider{
 		host:   host,
 		model:  model,
+		numCtx: numCtx,
 		client: ollamaapi.NewClient(u, http.DefaultClient),
 	}, nil
 }
@@ -84,6 +89,7 @@ func (p *OllamaProvider) Chat(
 		Messages: apiMessages,
 		Tools:    apiTools,
 		Stream:   &stream,
+		Options:  map[string]interface{}{"num_ctx": p.numCtx},
 	}
 
 	err = p.client.Chat(ctx, req, func(resp ollamaapi.ChatResponse) error {

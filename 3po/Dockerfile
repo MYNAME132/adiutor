@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.4
 # ── Stage 1: build ───────────────────────────────────────────────────────────
 FROM nvidia/cuda:12.4.1-devel-ubuntu22.04 AS builder
 

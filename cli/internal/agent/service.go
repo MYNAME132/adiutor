@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"ai-cli/internal/rag"
 	"ai-cli/internal/tools"
@@ -133,12 +135,46 @@ func (s *Service) Run(
 		onToolResult(id, name, content)
 	}
 
+	// fileNextOffsets tracks the next auto-advance offset per file path within
+	// this single agent turn. Resets to empty on each Run() call so the next
+	// user message always starts fresh from the top of any file.
+	// A value of -1 means the file was fully delivered — block further reads.
+	fileNextOffsets := map[string]int{}
+
 	executeTool := func(ctx context.Context, name string, args map[string]any) (string, error) {
+		if name == "read_file" {
+			path, _ := args["path"].(string)
+			if path != "" {
+				if next, ok := fileNextOffsets[path]; ok {
+					if next < 0 {
+						// File was fully delivered this turn — stop the model looping back.
+						return "[File already fully read. All chunks have been delivered.]", nil
+					}
+					// Always use the tracked offset — the model repeatedly sends
+					// the previous offset instead of advancing, so we override it.
+					args["offset"] = float64(next)
+				}
+			}
+		}
+
 		t := s.toolRegistry.Lookup(name)
 		if t == nil {
 			return fmt.Sprintf("error: unknown tool %q", name), nil
 		}
-		return t.Execute(ctx, args)
+		result, err := t.Execute(ctx, args)
+
+		if name == "read_file" && err == nil {
+			path, _ := args["path"].(string)
+			if path != "" {
+				if next := extractNextOffset(result); next > 0 {
+					fileNextOffsets[path] = next
+				} else {
+					fileNextOffsets[path] = -1 // fully read — block re-reads this turn
+				}
+			}
+		}
+
+		return result, err
 	}
 
 	err = rag.StreamAgent(ctx, s.host, s.port, map[string]any{
@@ -224,6 +260,27 @@ type toolCallLog struct {
 	Name      string         `json:"name"`
 	Arguments map[string]any `json:"arguments"`
 	Result    string         `json:"result"`
+}
+
+// extractNextOffset parses the auto-advance offset out of a read_file chunk
+// note of the form "…Next offset=NNNN.]". Returns 0 if no note is present
+// (meaning the file was returned in full or we reached the last chunk).
+func extractNextOffset(result string) int {
+	const marker = "Next offset="
+	idx := strings.LastIndex(result, marker)
+	if idx < 0 {
+		return 0
+	}
+	rest := result[idx+len(marker):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	n, _ := strconv.Atoi(rest[:end])
+	return n
 }
 
 func buildToolDefs(ts []tools.Tool) ([]rag.ToolDef, error) {

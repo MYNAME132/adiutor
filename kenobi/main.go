@@ -52,12 +52,18 @@ func main() {
 	ollamaHost := os.Getenv("OLLAMA_HOST")
 	model := os.Getenv("MODEL")
 	if ollamaHost != "" && model != "" {
-		prov, err := provider.NewOllamaProvider(ollamaHost, model)
+		numCtx := 8192
+		if v := os.Getenv("OLLAMA_NUM_CTX"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				numCtx = n
+			}
+		}
+		prov, err := provider.NewOllamaProvider(ollamaHost, model, numCtx)
 		if err != nil {
 			log.Printf("warning: could not init Ollama provider: %v", err)
 		} else {
 			p = prov
-			fmt.Printf("[provider] model loaded: %s\n", model)
+			fmt.Printf("[provider] model loaded: %s (num_ctx=%d)\n", model, numCtx)
 		}
 	} else {
 		log.Printf("warning: OLLAMA_HOST or MODEL not set — chat and extract ops will be unavailable")

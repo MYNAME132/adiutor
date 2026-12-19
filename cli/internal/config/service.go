@@ -13,9 +13,10 @@ var (
 )
 
 var defaultConfig = AppConfig{
-	Model:      "qwen2.5-coder:7b-instruct",
-	OllamaHost: "http://localhost:11434",
-	McpServers: []McpServerConfig{},
+	Model:              "qwen2.5-coder:7b-instruct",
+	OllamaHost:         "http://localhost:11434",
+	McpServers:         []McpServerConfig{},
+	ToolResultMaxChars: 16000,
 }
 
 func Load() (AppConfig, error) {
@@ -49,6 +50,9 @@ func Load() (AppConfig, error) {
 			}
 			if len(fileCfg.McpServers) > 0 {
 				cfg.McpServers = fileCfg.McpServers
+			}
+			if fileCfg.ToolResultMaxChars > 0 {
+				cfg.ToolResultMaxChars = fileCfg.ToolResultMaxChars
 			}
 		}
 	}

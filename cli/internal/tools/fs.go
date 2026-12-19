@@ -31,17 +31,23 @@ func isTrustedPath(path string, folders []string) bool {
 
 type readFileTool struct {
 	trustedFolders []string
+	maxChars       int
 }
 
-func NewReadFileTool(trustedFolders []string) Tool { return &readFileTool{trustedFolders: trustedFolders} }
+func NewReadFileTool(trustedFolders []string, maxChars int) Tool {
+	return &readFileTool{trustedFolders: trustedFolders, maxChars: maxChars}
+}
 
 func (t *readFileTool) Name() string        { return "read_file" }
-func (t *readFileTool) Description() string { return "Read the contents of a file at the given path." }
+func (t *readFileTool) Description() string {
+	return "Read the contents of a file at the given path. Large files are returned in chunks — only request additional chunks if the answer requires information not visible in the current chunk."
+}
 func (t *readFileTool) Parameters() JSONSchema {
 	return JSONSchema{
 		Type: "object",
 		Properties: map[string]JSONSchemaProperty{
-			"path": {Type: "string", Description: "Absolute or relative file path"},
+			"path":   {Type: "string", Description: "Absolute or relative file path"},
+			"offset": {Type: "integer", Description: "Character offset to start reading from (default 0). Use when a previous read was truncated."},
 		},
 		Required: []string{"path"},
 	}
@@ -56,7 +62,32 @@ func (t *readFileTool) Execute(_ context.Context, args map[string]any) (string, 
 	if err != nil {
 		return fmt.Sprintf("error reading file: %v", err), nil
 	}
-	return string(data), nil
+
+	content := string(data)
+	total := len(content)
+
+	offset := 0
+	if v, ok := args["offset"].(float64); ok {
+		offset = int(v)
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	content = content[offset:]
+
+	if t.maxChars > 0 && len(content) > t.maxChars {
+		numChunks := (total + t.maxChars - 1) / t.maxChars
+		currentChunk := (offset / t.maxChars) + 1
+		end := t.maxChars
+		return content[:end] + fmt.Sprintf(
+			"\n[Chunk %d of %d — chars %d–%d of %d. Next offset=%d.]",
+			currentChunk, numChunks, offset, offset+end, total, offset+end,
+		), nil
+	}
+	return content, nil
 }
 
 // writeFileTool

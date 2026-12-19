@@ -15,6 +15,11 @@ import (
 
 const maxTurns = 20
 
+// maxToolResultChars caps the size of any single tool result passed to the LLM.
+// Oversized results are truncated with a note so the model knows to request
+// the remainder via tool offset parameters.
+const maxToolResultChars = 16000
+
 type eventChunk struct {
 	Type    string `json:"type"`
 	Content string `json:"content"`
@@ -73,7 +78,13 @@ func readToolResult(reader *bufio.Reader) (string, error) {
 	if event.Type != "tool_result" {
 		return "", fmt.Errorf("expected tool_result, got %q", event.Type)
 	}
-	return event.Content, nil
+	content := event.Content
+	if len(content) > maxToolResultChars {
+		content = content[:maxToolResultChars] +
+			fmt.Sprintf("\n[Output truncated: showing first %d of %d chars. Only request more if the answer cannot be determined from the above.]",
+				maxToolResultChars, len(event.Content))
+	}
+	return content, nil
 }
 
 // RunAgent runs the agentic loop. Tool execution is delegated to the CLI:
@@ -118,6 +129,7 @@ func (s *Service) RunAgent(
 		}
 
 		for _, tc := range toolCalls {
+			fmt.Printf("[agent] turn=%d tool=%s args=%v\n", turn, tc.Name, tc.Arguments)
 			writeEvent(conn, eventToolCall{
 				Type:      "tool_call",
 				ID:        tc.ID,
