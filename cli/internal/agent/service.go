@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -142,16 +143,19 @@ func (s *Service) Run(
 	fileNextOffsets := map[string]int{}
 
 	executeTool := func(ctx context.Context, name string, args map[string]any) (string, error) {
+		overrideNote := ""
 		if name == "read_file" {
 			path, _ := args["path"].(string)
 			if path != "" {
-				if next, ok := fileNextOffsets[path]; ok {
+				normPath := absPath(path)
+				if next, ok := fileNextOffsets[normPath]; ok {
 					if next < 0 {
 						// File was fully delivered this turn — stop the model looping back.
 						return "[File already fully read. All chunks have been delivered.]", nil
 					}
-					// Always use the tracked offset — the model repeatedly sends
-					// the previous offset instead of advancing, so we override it.
+					// The model is re-requesting an already-delivered offset. Force-advance
+					// to the tracked position and tell the model so its context stays consistent.
+					overrideNote = fmt.Sprintf("[Previously read content skipped. Resuming from offset %d.]\n", next)
 					args["offset"] = float64(next)
 				}
 			}
@@ -166,14 +170,18 @@ func (s *Service) Run(
 		if name == "read_file" && err == nil {
 			path, _ := args["path"].(string)
 			if path != "" {
+				normPath := absPath(path)
 				if next := extractNextOffset(result); next > 0 {
-					fileNextOffsets[path] = next
+					fileNextOffsets[normPath] = next
 				} else {
-					fileNextOffsets[path] = -1 // fully read — block re-reads this turn
+					fileNextOffsets[normPath] = -1 // fully read — block re-reads this turn
 				}
 			}
 		}
 
+		if overrideNote != "" {
+			result = overrideNote + result
+		}
 		return result, err
 	}
 
@@ -260,6 +268,17 @@ type toolCallLog struct {
 	Name      string         `json:"name"`
 	Arguments map[string]any `json:"arguments"`
 	Result    string         `json:"result"`
+}
+
+// absPath returns the absolute form of path, falling back to the original on error.
+// Used to normalise keys in fileNextOffsets so relative and absolute paths for the
+// same file don't create duplicate entries.
+func absPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	return abs
 }
 
 // extractNextOffset parses the auto-advance offset out of a read_file chunk

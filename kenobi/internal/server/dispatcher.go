@@ -57,6 +57,8 @@ type request struct {
 	AssistantMsg string `json:"assistantMsg"`
 	// set_model
 	Model string `json:"model"`
+	// skill-group injection
+	Skills []string `json:"skills"`
 }
 
 type okResponse struct {
@@ -148,9 +150,10 @@ func (d *Dispatcher) list(ctx context.Context) interface{} {
 
 func (d *Dispatcher) save(ctx context.Context, req request) interface{} {
 	var entry struct {
-		Type    memory.MemoryType `json:"type"`
-		Content string            `json:"content"`
-		Tags    []string          `json:"tags"`
+		Type       memory.MemoryType `json:"type"`
+		Content    string            `json:"content"`
+		Tags       []string          `json:"tags"`
+		SkillGroup string            `json:"skillGroup"`
 	}
 	if err := json.Unmarshal(req.Entry, &entry); err != nil {
 		return fail(err.Error())
@@ -159,7 +162,7 @@ func (d *Dispatcher) save(ctx context.Context, req request) interface{} {
 		entry.Tags = []string{}
 	}
 
-	result, err := d.memory.Insert(ctx, entry.Type, entry.Content, entry.Tags, req.SessionID)
+	result, err := d.memory.Insert(ctx, entry.Type, entry.Content, entry.Tags, req.SessionID, entry.SkillGroup)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -236,7 +239,18 @@ func (d *Dispatcher) chat(ctx context.Context, conn net.Conn, req request) {
 		}
 	}
 
-	// retrieve relevant memories
+	// tier 1: deterministic skill-group rules
+	var skillLines []string
+	if len(req.Skills) > 0 {
+		entries, err := d.memory.FindBySkillGroups(ctx, req.Skills)
+		if err == nil {
+			for _, e := range entries {
+				skillLines = append(skillLines, "- "+e.Content)
+			}
+		}
+	}
+
+	// tier 2: semantic search over conversation memories (skill_group IS NULL)
 	var memLines []string
 	if lastUserMsg != "" {
 		results, err := d.search.Search(ctx, lastUserMsg, 5, 0.6)
@@ -248,6 +262,9 @@ func (d *Dispatcher) chat(ctx context.Context, conn net.Conn, req request) {
 	}
 
 	systemContent := basePrompt
+	if len(skillLines) > 0 {
+		systemContent += "\n\n## Rules for this task:\n" + strings.Join(skillLines, "\n")
+	}
 	if len(memLines) > 0 {
 		systemContent += "\n\n## What I know about you:\n" + strings.Join(memLines, "\n")
 	}
@@ -323,6 +340,16 @@ func (d *Dispatcher) agentOp(ctx context.Context, conn net.Conn, req request) {
 		}
 	}
 
+	var skillLines []string
+	if len(req.Skills) > 0 {
+		entries, err := d.memory.FindBySkillGroups(ctx, req.Skills)
+		if err == nil {
+			for _, e := range entries {
+				skillLines = append(skillLines, "- "+e.Content)
+			}
+		}
+	}
+
 	var memLines []string
 	if lastUserMsg != "" {
 		results, err := d.search.Search(ctx, lastUserMsg, 5, 0.6)
@@ -334,6 +361,9 @@ func (d *Dispatcher) agentOp(ctx context.Context, conn net.Conn, req request) {
 	}
 
 	systemContent := basePrompt
+	if len(skillLines) > 0 {
+		systemContent += "\n\n## Rules for this task:\n" + strings.Join(skillLines, "\n")
+	}
 	if len(memLines) > 0 {
 		systemContent += "\n\n## What I know about you:\n" + strings.Join(memLines, "\n")
 	}
